@@ -38,11 +38,20 @@ public:
 
   Plan plan(Target target, double bullet_speed);
   Plan plan(std::optional<Target> target, double bullet_speed);
+  // Explicit decision clock for deterministic replay. Target overload receives
+  // the launch state; optional overload also compensates processing/send delay.
+  Plan plan(Target target, double bullet_speed, std::chrono::steady_clock::time_point decision_time);
+  Plan plan(std::optional<Target> target, double bullet_speed,
+            std::chrono::steady_clock::time_point decision_time);
+  // Apply real gimbal feedback at outpost command send sites. The internal MPC
+  // tracking residual alone does not prove that the physical gimbal is aligned.
+  bool outpost_fire_aligned(const Plan & plan, double measured_yaw, double measured_pitch) const;
 
 private:
   double yaw_offset_;
   double pitch_offset_;
   double fire_thresh_;
+  bool outpost_auto_fire_ = false;
   double low_speed_delay_time_, high_speed_delay_time_, decision_speed_;
 
   TinySolver * yaw_solver_;
@@ -51,8 +60,8 @@ private:
   void setup_yaw_solver(const std::string & config_path);
   void setup_pitch_solver(const std::string & config_path);
 
-  Eigen::Matrix<double, 2, 1> aim(const Target & target, double bullet_speed);
-  Trajectory get_trajectory(Target & target, double yaw0, double bullet_speed);
+  Eigen::Matrix<double, 2, 1> aim(const Target & target, double bullet_speed, int outpost_id = -1);
+  Trajectory get_trajectory(Target & target, double yaw0, double bullet_speed, int outpost_id = -1);
 };
 
 }  // namespace auto_aim

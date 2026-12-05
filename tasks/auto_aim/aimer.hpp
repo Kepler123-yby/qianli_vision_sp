@@ -14,8 +14,10 @@ namespace auto_aim
 
 struct AimPoint
 {
-  bool valid;
-  Eigen::Vector4d xyza;
+  bool valid = false;
+  Eigen::Vector4d xyza = Eigen::Vector4d::Zero();
+  int locked_id = -1;  // Physical outpost plate used throughout the intercept solve.
+  double fly_time = 0;
 };
 
 class Aimer

@@ -78,6 +78,16 @@ int main(int argc, char * argv[])
 
     auto command = aimer.aim(targets, t, communication.bullet_speed());
 
+    // Preserve ordinary-target commands and enable the dedicated outpost fire gate.
+    if (
+      !targets.empty() && targets.front().name == auto_aim::ArmorName::outpost &&
+      (mode == io::Mode::auto_aim || mode == io::Mode::outpost)) {
+      command.shoot = shooter.shoot(command, aimer, targets, ypr);
+    } else {
+      // A reacquired outpost must establish command stability again.
+      shooter.shoot({false, false, 0, 0}, aimer, {}, ypr);
+    }
+
     communication.send(command);
   }
 

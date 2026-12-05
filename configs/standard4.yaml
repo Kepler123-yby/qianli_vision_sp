@@ -52,6 +52,25 @@ min_detect_count: 5
 max_temp_lost_count: 15
 outpost_max_temp_lost_count: 75
 
+#####-----outpost参数-----#####
+outpost:
+  spin_speed: 2.513274 # rad/s，0.8π
+  direction:
+    min_samples: 3
+    min_span: 0.04 # s
+    yaw_noise: 0.035 # rad
+  height:
+    step: 0.102 # m
+    measurement_variance: 0.0004
+    process_variance_per_second: 1e-6
+    initial_frames: 3
+    remap_frames: 5
+    gate: 0.045 # m
+    consistency: 0.055 # m
+    max_observation_gap_ms: 400
+  max_height_offset: 0.65 # m
+  observation_max_age_ms: 300
+
 #####-----aimer参数-----#####
 yaw_offset: -2 # degree -2.5
 pitch_offset: 0 # degree 2

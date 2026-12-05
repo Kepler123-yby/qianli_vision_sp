@@ -66,7 +66,7 @@ int main(int argc, char * argv[])
     std::chrono::steady_clock::time_point t;
 
     while (!exiter.exit()) {
-      if (mode.load() == io::Mode::auto_aim) {
+      if (mode.load() == io::Mode::auto_aim || mode.load() == io::Mode::outpost) {
         camera.read(img, t);
         detector.push(img, t);
       } else
@@ -83,7 +83,7 @@ int main(int argc, char * argv[])
     }
 
     /// 自瞄
-    if (mode.load() == io::Mode::auto_aim) {
+    if (mode.load() == io::Mode::auto_aim || mode.load() == io::Mode::outpost) {
       auto [img, armors, t] = detector.debug_pop();
       Eigen::Quaterniond q = communication.imu_at(t - 1ms);
 

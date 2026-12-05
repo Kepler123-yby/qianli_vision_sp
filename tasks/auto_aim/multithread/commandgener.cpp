@@ -54,6 +54,15 @@ void CommandGener::generate_command()
                                    : std::sqrt(
                                        tools::square(input->targets_.front().ekf_x()[0]) +
                                        tools::square(input->targets_.front().ekf_x()[2]));
+      if (!input->targets_.empty() && input->targets_.front().name == ArmorName::outpost) {
+        const auto mode = communication_.mode();
+        if (mode != io::Mode::auto_aim && mode != io::Mode::outpost) {
+          // A cached outpost must not overwrite a new buff/idle command.
+          shooter_.shoot({false, false, 0, 0}, aimer_, {}, input->gimbal_pos);
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+          continue;
+        }
+      }
       communication_.send(command);
       if (debug_) {
         nlohmann::json data;
