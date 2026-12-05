@@ -1,4 +1,5 @@
 #include "aimer.hpp"
+#include "outpost_intercept.hpp"
 
 #include <yaml-cpp/yaml.h>
 
@@ -33,8 +34,27 @@ io::Command Aimer::aim(
   std::list<Target> targets, std::chrono::steady_clock::time_point timestamp, double bullet_speed,
   bool to_now)
 {
+  debug_aim_point = {};
   if (targets.empty()) return {false, false, 0, 0};
   auto target = targets.front();
+
+  if (target.name == ArmorName::outpost) {
+    const auto decision_time = to_now ? std::chrono::steady_clock::now() : timestamp;
+    if (!target.outpost_observation_fresh(decision_time)) return {false, false, 0, 0};
+    const double delay = std::abs(target.ekf_x()[7]) > decision_speed_
+                           ? high_speed_delay_time_ : low_speed_delay_time_;
+    if (!std::isfinite(delay) || delay < 0) return {false, false, 0, 0};
+    if (!std::isfinite(bullet_speed) || bullet_speed < 14) bullet_speed = 23;
+    const auto launch_time = decision_time + std::chrono::duration_cast<
+      std::chrono::steady_clock::duration>(std::chrono::duration<double>(delay + (to_now ? 0 : 0.005)));
+    target.predict(launch_time);
+    const auto intercept = solve_outpost_intercept(target, bullet_speed);
+    if (!intercept) return {false, false, 0, 0};
+    debug_aim_point = {true, intercept->point, intercept->id, intercept->flight};
+    const double yaw = std::atan2(intercept->point[1], intercept->point[0]) + yaw_offset_;
+    // Keep the destination repository's pitch convention (up is negative).
+    return {true, false, yaw, -(intercept->pitch + pitch_offset_)};
+  }
 
   auto ekf = target.ekf();
   double delay_time =

@@ -1,4 +1,5 @@
 #include "planner.hpp"
+#include "tasks/auto_aim/outpost_intercept.hpp"
 
 #include <vector>
 
@@ -16,6 +17,7 @@ Planner::Planner(const std::string & config_path)
   yaw_offset_ = tools::read<double>(yaml, "yaw_offset", 0.0) / 57.3;
   pitch_offset_ = tools::read<double>(yaml, "pitch_offset", 0.0) / 57.3;
   fire_thresh_ = tools::read<double>(yaml, "fire_thresh", 0.003);
+  outpost_auto_fire_ = tools::read<bool>(yaml, "auto_fire", false);
   decision_speed_ = tools::read<double>(yaml, "decision_speed", 8.0);
   high_speed_delay_time_ = tools::read<double>(yaml, "high_speed_delay_time", 0.030);
   low_speed_delay_time_ = tools::read<double>(yaml, "low_speed_delay_time", 0.015);
@@ -26,30 +28,56 @@ Planner::Planner(const std::string & config_path)
 
 Plan Planner::plan(Target target, double bullet_speed)
 {
+  return plan(target, bullet_speed, std::chrono::steady_clock::now());
+}
+
+Plan Planner::plan(
+  Target target, double bullet_speed, std::chrono::steady_clock::time_point decision_time)
+{
+  if (target.name == ArmorName::outpost) {
+    debug_xyza.setZero();
+    if (!target.outpost_observation_fresh(decision_time)) return {false};
+    if (!std::isfinite(bullet_speed)) bullet_speed = 22;
+  }
+
   // 0. Check bullet speed
   if (bullet_speed < 10 || bullet_speed > 25) {
     bullet_speed = 22;
   }
 
-  // 1. Predict fly_time
-  Eigen::Vector3d xyz;
-  auto min_dist = 1e10;
-  for (auto & xyza : target.armor_xyza_list()) {
-    auto dist = xyza.head<2>().norm();
-    if (dist < min_dist) {
-      min_dist = dist;
-      xyz = xyza.head<3>();
+  // 1. Predict impact, keeping a physical plate for the entire outpost horizon.
+  int outpost_id = -1;
+  bool outpost_fire_eligible = true;
+  if (target.name == ArmorName::outpost) {
+    const auto intercept = solve_outpost_intercept(target, bullet_speed);
+    if (!intercept) return {false};
+    target = intercept->target;
+    outpost_id = intercept->id;
+    auto fire_target = target;
+    fire_target.predict(2 * DT);
+    outpost_fire_eligible = fire_target.outpost_armor_usable(outpost_id);
+  } else {
+    Eigen::Vector3d xyz;
+    auto min_dist = 1e10;
+    for (auto & xyza : target.armor_xyza_list()) {
+      auto dist = xyza.head<2>().norm();
+      if (dist < min_dist) {
+        min_dist = dist;
+        xyz = xyza.head<3>();
+      }
     }
+    auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
+    target.predict(bullet_traj.fly_time);
   }
-  auto bullet_traj = tools::Trajectory(bullet_speed, min_dist, xyz.z());
-  target.predict(bullet_traj.fly_time);
 
   // 2. Get trajectory
   double yaw0;
   Trajectory traj;
   try {
-    yaw0 = aim(target, bullet_speed)(0);
-    traj = get_trajectory(target, yaw0, bullet_speed);
+    yaw0 = aim(target, bullet_speed, outpost_id)(0);
+    const auto impact_point = debug_xyza;
+    traj = get_trajectory(target, yaw0, bullet_speed, outpost_id);
+    if (outpost_id >= 0) debug_xyza = impact_point;
   } catch (const std::exception & e) {
     tools::logger()->warn("Unsolvable target {:.2f}", bullet_speed);
     return {false};
@@ -90,21 +118,44 @@ Plan Planner::plan(Target target, double bullet_speed)
       traj(0, HALF_HORIZON + shoot_offset_) - yaw_solver_->work->x(0, HALF_HORIZON + shoot_offset_),
       traj(2, HALF_HORIZON + shoot_offset_) -
         pitch_solver_->work->x(0, HALF_HORIZON + shoot_offset_)) < fire_thresh_;
+  if (outpost_id >= 0) plan.fire = plan.fire && outpost_fire_eligible && outpost_auto_fire_;
   return plan;
 }
 
 Plan Planner::plan(std::optional<Target> target, double bullet_speed)
 {
+  return plan(target, bullet_speed, std::chrono::steady_clock::now());
+}
+
+Plan Planner::plan(
+  std::optional<Target> target, double bullet_speed,
+  std::chrono::steady_clock::time_point decision_time)
+{
   if (!target.has_value()) return {false};
+  if (target->name == ArmorName::outpost && !target->outpost_observation_fresh(decision_time)) {
+    debug_xyza.setZero();
+    return {false};
+  }
 
   double delay_time =
     std::abs(target->ekf_x()[7]) > decision_speed_ ? high_speed_delay_time_ : low_speed_delay_time_;
 
-  auto future = std::chrono::steady_clock::now() + std::chrono::microseconds(int(delay_time * 1e6));
+  if (target->name == ArmorName::outpost && (!std::isfinite(delay_time) || delay_time < 0))
+    return {false};
+  auto future = decision_time + std::chrono::microseconds(int(delay_time * 1e6));
 
   target->predict(future);
 
-  return plan(*target, bullet_speed);
+  return plan(*target, bullet_speed, decision_time);
+}
+
+bool Planner::outpost_fire_aligned(
+  const Plan & plan, double measured_yaw, double measured_pitch) const
+{
+  return plan.control && plan.fire && std::isfinite(measured_yaw) &&
+         std::isfinite(measured_pitch) && std::isfinite(plan.yaw) && std::isfinite(plan.pitch) &&
+         std::hypot(tools::limit_rad(measured_yaw - plan.yaw), measured_pitch - plan.pitch) <
+           fire_thresh_;
 }
 
 void Planner::setup_yaw_solver(const std::string & config_path)
@@ -153,8 +204,21 @@ void Planner::setup_pitch_solver(const std::string & config_path)
   pitch_solver_->settings->max_iter = 10;
 }
 
-Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_speed)
+Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_speed, int outpost_id)
 {
+  if (target.name == ArmorName::outpost) {
+    const auto armors = target.armor_xyza_list();
+    if (outpost_id < 0 || outpost_id >= static_cast<int>(armors.size()))
+      throw std::runtime_error("No outpost intercept plate");
+    const auto & point = armors[outpost_id];
+    // Eligibility was checked at impact, not at each internal horizon sample.
+    const tools::Trajectory bullet_traj(bullet_speed, point.head<2>().norm(), point[2]);
+    if (!point.allFinite() || bullet_traj.unsolvable || !std::isfinite(bullet_traj.pitch))
+      throw std::runtime_error("Unsolvable outpost trajectory");
+    debug_xyza = point;
+    return {tools::limit_rad(std::atan2(point[1], point[0]) + yaw_offset_),
+            -bullet_traj.pitch - pitch_offset_};
+  }
   Eigen::Vector3d xyz;
   double yaw;
   auto min_dist = 1e10;
@@ -176,19 +240,19 @@ Eigen::Matrix<double, 2, 1> Planner::aim(const Target & target, double bullet_sp
   return {tools::limit_rad(azim + yaw_offset_), -bullet_traj.pitch - pitch_offset_};
 }
 
-Trajectory Planner::get_trajectory(Target & target, double yaw0, double bullet_speed)
+Trajectory Planner::get_trajectory(Target & target, double yaw0, double bullet_speed, int outpost_id)
 {
   Trajectory traj;
 
   target.predict(-DT * (HALF_HORIZON + 1));
-  auto yaw_pitch_last = aim(target, bullet_speed);
+  auto yaw_pitch_last = aim(target, bullet_speed, outpost_id);
 
   target.predict(DT);  // [0] = -HALF_HORIZON * DT -> [HHALF_HORIZON] = 0
-  auto yaw_pitch = aim(target, bullet_speed);
+  auto yaw_pitch = aim(target, bullet_speed, outpost_id);
 
   for (int i = 0; i < HORIZON; i++) {
     target.predict(DT);
-    auto yaw_pitch_next = aim(target, bullet_speed);
+    auto yaw_pitch_next = aim(target, bullet_speed, outpost_id);
 
     auto yaw_vel = tools::limit_rad(yaw_pitch_next(0) - yaw_pitch_last(0)) / (2 * DT);
     auto pitch_vel = (yaw_pitch_next(1) - yaw_pitch_last(1)) / (2 * DT);

@@ -72,10 +72,20 @@ int main(int argc, char * argv[])
     uint16_t last_bullet_count = 0;
 
     while (!quit) {
-      if (!target_queue.empty() && mode == io::Mode::auto_aim) {
+      if (
+        !target_queue.empty() &&
+        (mode.load() == io::Mode::auto_aim || mode.load() == io::Mode::outpost)) {
         auto target = target_queue.front();
         auto gs = communication.state();
         auto plan = planner.plan(target, gs.bullet_speed);
+        if (target && target->name == auto_aim::ArmorName::outpost) {
+          plan.fire = planner.outpost_fire_aligned(plan, gs.yaw, gs.pitch);
+          const auto current_mode = communication.mode();
+          if (current_mode != io::Mode::auto_aim && current_mode != io::Mode::outpost) {
+            std::this_thread::sleep_for(10ms);
+            continue;
+          }
+        }
 
         communication.send(
           plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel,
@@ -102,7 +112,7 @@ int main(int argc, char * argv[])
     solver.set_R_gimbal2world(q);
 
     /// 自瞄
-    if (mode.load() == io::Mode::auto_aim) {
+    if (mode.load() == io::Mode::auto_aim || mode.load() == io::Mode::outpost) {
       auto armors = yolo.detect(img);
       auto targets = tracker.track(armors, t);
       if (!targets.empty())

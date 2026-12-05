@@ -57,10 +57,21 @@ int main(int argc, char * argv[])
       auto target = target_queue.front();
       auto gs = communication.state();
       auto plan = planner.plan(target, gs.bullet_speed);
+      bool send_plan = true;
+      if (target && target->name == auto_aim::ArmorName::outpost) {
+        plan.fire = planner.outpost_fire_aligned(plan, gs.yaw, gs.pitch);
+        const auto mode = communication.mode();
+        if (mode != io::Mode::auto_aim && mode != io::Mode::outpost) {
+          plan = {false};
+          send_plan = false;
+        }
+      }
 
-      communication.send(
-        plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel,
-        plan.pitch_acc);
+      if (send_plan) {
+        communication.send(
+          plan.control, plan.fire, plan.yaw, plan.yaw_vel, plan.yaw_acc, plan.pitch, plan.pitch_vel,
+          plan.pitch_acc);
+      }
 
       auto fired = gs.bullet_count > last_bullet_count;
       last_bullet_count = gs.bullet_count;
