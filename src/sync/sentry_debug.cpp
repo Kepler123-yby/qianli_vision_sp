@@ -106,6 +106,7 @@ int main(int argc, char * argv[])
     tools::draw_text(img, fmt::format("[{}]", tracker.state()), {10, 30}, {255, 255, 255});
 
     nlohmann::json data;
+    data["mode"] = static_cast<int>(communication.mode());
 
     // 装甲板原始观测数据
     data["armor_num"] = armors.size();

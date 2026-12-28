@@ -76,6 +76,7 @@ int main(int argc, char * argv[])
     // -------------- 调试输出 --------------
 
     nlohmann::json data;
+    data["mode"] = static_cast<int>(communication.mode());
 
     // buff原始观测数据
     if (power_runes.has_value()) {

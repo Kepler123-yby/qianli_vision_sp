@@ -85,6 +85,7 @@ int main(int argc, char * argv[])
 
     nlohmann::json data;
     data["t"] = tools::delta_time(std::chrono::steady_clock::now(), t0);
+    data["mode"] = static_cast<int>(mode);
 
     // 装甲板原始观测数据
     data["armor_num"] = armors.size();
