@@ -13,6 +13,7 @@ Camera::Camera(const std::string & config_path)
   auto yaml = tools::load(config_path);
   auto camera_name = tools::read<std::string>(yaml, "camera_name", "hikrobot");
   auto exposure_ms = tools::read<double>(yaml, "exposure_ms", 2.0);
+  image_rotate_180_ = tools::read<bool>(yaml, "image_rotate_180", false);
 
   if (camera_name == "mindvision") {
     auto gamma = tools::read<double>(yaml, "gamma", 0.5);
@@ -26,7 +27,6 @@ Camera::Camera(const std::string & config_path)
     auto width = tools::read<int>(yaml, "width", 0);
     auto height = tools::read<int>(yaml, "height", 0);
     auto fps = tools::read<float>(yaml, "fps", 250.0f);
-    image_rotate_180_ = tools::read<bool>(yaml, "image_rotate_180", false);
     camera_ = std::make_unique<HikRobot>(exposure_ms, gain, vid_pid, width, height, fps);
   }
 
