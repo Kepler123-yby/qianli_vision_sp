@@ -44,6 +44,7 @@ int main(int argc, char * argv[])
   auto_aim::Solver solver(config_path);
   auto_aim::Tracker tracker(config_path, solver);
   auto_aim::Aimer aimer(config_path);
+  auto_aim::Shooter shooter(config_path);
 
   cv::Mat img;
   Eigen::Quaterniond q;
@@ -73,6 +74,8 @@ int main(int argc, char * argv[])
     auto targets = tracker.track(armors, t);
 
     auto command = aimer.aim(targets, t, communication.bullet_speed());
+
+    command.shoot = shooter.shoot(command, aimer, targets, ypr);
 
     communication.send(command);
   }
